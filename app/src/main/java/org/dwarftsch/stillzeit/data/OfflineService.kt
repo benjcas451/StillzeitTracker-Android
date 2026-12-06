@@ -91,6 +91,9 @@ class OfflineService(
         sperre.withLock { warteschlange.anwenden(stand) }
     }
 
+    /** Lesend und fertig gerechnet: geht unverändert an den Server. */
+    override suspend fun getVerlauf(zeitraum: String): String? = innen.getVerlauf(zeitraum)
+
     // ── Schreiben ───────────────────────────────────────────────────────────
 
     override suspend fun createEntry(

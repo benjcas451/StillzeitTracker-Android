@@ -165,6 +165,7 @@ data/AppSettings.kt          Prefs + Flutter-Migration
 data/LocalBackupService.kt   JSON-Backup, Format kompatibel zu iOS/Flutter (Import max. 16 MB)
 wear/WearRequestService.kt   Data-Layer-RPC-Endpunkt für die Uhr
 ui/…                         Compose-UI (MhTheme, MhBausteine, Home, Settings, Dialoge)
+ui/MhVerlauf.kt, MhDiagramm.kt Ansicht „Verlauf“ (Baustein aus dem Guide-Bausatz)
 ```
 
 **Datenquellen (vom Nutzer wählbar):** Server per mTLS-Client-Zertifikat,
@@ -245,6 +246,28 @@ Offline-Hülle: die Uhr führt eine eigene Outbox und bekäme sonst ein
 die Übertragung, meldet der Service das weiterhin an die Uhr, die den Eintrag
 dann selbst aufbewahrt und erneut schickt.
 
+## Ansicht „Verlauf“
+
+Unter „Eintragen | Verlauf“ zeigt die App Diagramme über 7 Tage, 30 Tage,
+6 Monate und 1 Jahr: Mahlzeiten pro Tag, Stillzeit pro Tag, Flasche pro Tag
+und die Anteile. **Der Server rechnet alles aus, die App zeichnet nur**
+(Format: `docs/verlauf-vertrag.md` im Repo DesignGuide, Version 1). Kommt auf
+dem Server ein Diagramm dazu, erscheint es ohne neues Release.
+
+- `ui/MhVerlauf.kt`: Modell, Einlesen, Skala und Zahlformat, Zwischenspeicher,
+  Ablauf „Server, sonst letzter Stand“. `ui/MhDiagramm.kt`: Balken, Kurve,
+  Ring, Legende, Hinweis beim Antippen, Werte als Tabelle. Beide Dateien
+  kommen unverändert aus dem Guide-Bausatz (`native/android`).
+- **Ohne Verbindung** erscheint die zuletzt geladene Antwort des Zeitraums mit
+  „Stand: …“; gibt es keine, ein Satz statt leerer Diagramme. Die Ablage hängt
+  wie die Warteschlange am Zugang (Modus + Basis-URL).
+- **Lokale Datenbank (Demo):** fest mitgelieferte Beispielantwort
+  (`assets/verlauf/stillzeit-*.json`, erfundene Zahlen), als Beispiel
+  gekennzeichnet. Die App rechnet auch dort nichts selbst.
+- Geladen wird, sobald die Ansicht offen ist. Nach einem neuen Eintrag (auch
+  von der Uhr) und wenn das Netz zurückkommt, holt die App den Verlauf neu.
+- Die Uhr-App hat keinen Verlauf.
+
 ## Watch-Protokoll (Data-Layer-API)
 
 Die Uhr sendet `MessageClient.sendRequest` an den Pfad
@@ -274,6 +297,7 @@ Basis-URL konfiguriert der Nutzer in den Einstellungen. Alle Antworten JSON.
 |---|---|
 | `GET <base>` | alle Einträge: `{"entries": [...]}` |
 | `GET <base>?action=heute` | Tagesstatistik (gesamt, links, rechts, beidseitig, flasche, total_ml, total_minuten + brei, wasser, total_g_brei, total_ml_wasser, brei_wasser_aktiv) |
+| `GET <base>?action=verlauf&zeitraum=7t\|30t\|6m\|1j` | Fertig gerechnete Antwort für die Ansicht „Verlauf“ (Verlauf-Vertrag Version 1): Achse, Kennzahlen, Diagramme |
 | `GET <base>?action=last` | letzter Eintrag |
 | `POST <base>` | Eintrag anlegen |
 | `PATCH <base>?id=42` | Menge (Flasche/Brei/Wasser; Flaschenart nur Flasche) bzw. Dauer ändern |

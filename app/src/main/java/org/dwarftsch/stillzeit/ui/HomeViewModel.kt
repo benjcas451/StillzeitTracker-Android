@@ -16,11 +16,14 @@ import org.dwarftsch.stillzeit.Entry
 import org.dwarftsch.stillzeit.FlaschenArt
 import org.dwarftsch.stillzeit.Seite
 import org.dwarftsch.stillzeit.TodayStats
+import org.dwarftsch.stillzeit.data.ApiException
 import org.dwarftsch.stillzeit.data.AppSettings
 import org.dwarftsch.stillzeit.data.CertSource
 import org.dwarftsch.stillzeit.data.EntryService
+import org.dwarftsch.stillzeit.data.Netzfehler
 import org.dwarftsch.stillzeit.data.OfflineService
 import org.dwarftsch.stillzeit.data.Verbindungswache
+import org.dwarftsch.stillzeit.data.aktuellerZugang
 import org.dwarftsch.stillzeit.data.createConfiguredEntryService
 import org.dwarftsch.stillzeit.data.meldung
 import org.dwarftsch.stillzeit.wear.WatchChangeBus
@@ -47,7 +50,14 @@ data class HomeUiState(
     val ausstehend: Int = 0,
     /** IDs, deren Stand noch nicht beim Server ist – die Liste markiert sie. */
     val ausstehendeIds: Set<Long> = emptySet(),
+    /** Gewählter Zeitraum der Ansicht „Verlauf“. */
+    val verlaufZeitraum: String = "30t",
+    /** Zustand der Ansicht „Verlauf“; null, solange sie noch nie geöffnet war. */
+    val verlauf: VerlaufZustand? = null,
 )
+
+/** Zeiträume der Ansicht „Verlauf“, wie der Server sie kennt. */
+val VERLAUF_ZEITRAEUME = listOf("7t", "30t", "6m", "1j")
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -72,6 +82,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Beobachtet den Zustand der aktuellen Offline-Hülle; null im Demo. */
     private var zustandBeobachter: Job? = null
+
+    /** Letzte Antwort je Zugang und Zeitraum für die Ansicht „Verlauf“. */
+    private val verlaufSpeicher = VerlaufSpeicher(application)
+
+    /** Laufender Abruf des Verlaufs; ein neuer bricht den alten ab. */
+    private var verlaufLauf: Job? = null
 
     private val wache = Verbindungswache(application)
 
@@ -113,6 +129,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             offlineGrund = null,
             ausstehend = 0,
             ausstehendeIds = emptySet(),
+            // Der Verlauf des alten Zugangs gehört nicht zum neuen.
+            verlauf = null,
         )
         if (neu is OfflineService) {
             zustandBeobachter = viewModelScope.launch {
@@ -130,7 +148,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun aktualisieren() {
         val aktiverService = service ?: return
-        state.value = state.value.copy(laedt = true, fehler = null)
+        // Ein geladener Verlauf wäre nach einem neuen Eintrag veraltet: verwerfen,
+        // die Ansicht lädt ihn neu, sobald sie offen ist. Der laufende Abruf wird
+        // abgebrochen, damit er nach einem Wechsel des Zugangs nichts mehr einträgt.
+        verlaufLauf?.cancel()
+        state.value = state.value.copy(laedt = true, fehler = null, verlauf = null)
         viewModelScope.launch {
             // Erst das Liegengebliebene loswerden, dann laden: sonst zeigte die
             // Liste einen Serverstand ohne die eigenen Einträge.
@@ -184,6 +206,51 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             },
         )
     }
+
+    // --- Verlauf -------------------------------------------------------------
+
+    fun setzeVerlaufZeitraum(zeitraum: String) {
+        if (zeitraum !in VERLAUF_ZEITRAEUME) return
+        state.value = state.value.copy(verlaufZeitraum = zeitraum)
+        ladeVerlauf()
+    }
+
+    /**
+     * Holt die fertig gerechnete Antwort vom Server und zeigt sie. Die App
+     * rechnet nichts selbst:
+     * - Lokale Datenbank (Demo): fest mitgelieferte Beispielantwort, als
+     *   Beispiel gekennzeichnet.
+     * - Ohne Verbindung: letzte geladene Antwort dieses Zeitraums mit „Stand: …“.
+     */
+    fun ladeVerlauf() {
+        val aktiverService = service ?: return
+        val zeitraum = state.value.verlaufZeitraum
+        verlaufLauf?.cancel()
+        state.value = state.value.copy(verlauf = VerlaufZustand.Laedt)
+        verlaufLauf = viewModelScope.launch {
+            val zugang = aktuellerZugang(settings)
+            val zustand = if (zugang == null) {
+                beispielVerlauf(beispielText(zeitraum))
+            } else {
+                ladeVerlaufVomServer(
+                    // Schlüssel je Zugang, damit nach einem Serverwechsel kein fremder Stand erscheint.
+                    schluessel = "${zugang.hashCode()}/$zeitraum",
+                    ablage = verlaufSpeicher,
+                    istNetzfehler = { Netzfehler.aus(it) != null },
+                    fehlertext = { it.meldung() },
+                ) {
+                    aktiverService.getVerlauf(zeitraum)
+                        ?: throw ApiException("Diese Datenquelle liefert keinen Verlauf.")
+                }
+            }
+            state.value = state.value.copy(verlauf = zustand)
+        }
+    }
+
+    private fun beispielText(zeitraum: String): String? = runCatching {
+        getApplication<Application>().assets.open("verlauf/stillzeit-$zeitraum.json")
+            .bufferedReader().use { it.readText() }
+    }.getOrNull()
 
     fun setzeSchnellZeit(zeit: LocalTime?) {
         state.value = state.value.copy(schnellZeit = zeit)

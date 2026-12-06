@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -33,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -72,8 +75,10 @@ private sealed interface DialogZustand {
 
 /**
  * Startseite wie im Web (Minze & Honig 2.0): Kopf mit Titel und Symbolen,
- * darunter „Heute“ als Statistik, das Formular „Neuer Eintrag“ mit genau
- * einer Hauptaktion und die Einträge als Liste mit Haarlinien.
+ * darunter der Umschalter „Eintragen | Verlauf“. „Eintragen“ zeigt „Heute“
+ * als Statistik, das Formular „Neuer Eintrag“ mit genau einer Hauptaktion und
+ * die Einträge als Liste mit Haarlinien; „Verlauf“ die Diagramme, die der
+ * Server fertig gerechnet liefert.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +90,8 @@ fun HomeScreen(
     val snackbar = remember { SnackbarHostState() }
     var dialog by remember { mutableStateOf<DialogZustand?>(null) }
     val fokus = LocalFocusManager.current
+    // 0 = Eintragen, 1 = Verlauf
+    var ansicht by rememberSaveable { mutableIntStateOf(0) }
 
     // Formular „Neuer Eintrag“ – auf Bildschirmebene gehalten, damit es beim
     // Scrollen der Liste und beim Drehen erhalten bleibt.
@@ -95,6 +102,13 @@ fun HomeScreen(
 
     LaunchedEffect(Unit) {
         viewModel.meldungen.collect { snackbar.showSnackbar(it) }
+    }
+
+    // Verlauf laden, sobald die Ansicht offen ist und (noch) keiner da ist –
+    // auch nach einem neuen Eintrag oder wenn Android die Ansicht wiederherstellt.
+    val verlaufFehlt = state.verlauf == null
+    LaunchedEffect(ansicht, verlaufFehlt) {
+        if (ansicht == 1 && verlaufFehlt) viewModel.ladeVerlauf()
     }
 
     // Brei/Wasser abgeschaltet, während eine der beiden Seiten gewählt war.
@@ -147,7 +161,9 @@ fun HomeScreen(
             MhKopf(
                 titel = "Stillzeit",
                 symbole = {
-                    MhSymbolButton(R.drawable.ic_mh_refresh, "Aktualisieren", viewModel::aktualisieren)
+                    MhSymbolButton(R.drawable.ic_mh_refresh, "Aktualisieren", {
+                        if (ansicht == 1) viewModel.ladeVerlauf() else viewModel.aktualisieren()
+                    })
                     MhSymbolButton(R.drawable.ic_mh_sliders, "Einstellungen", onEinstellungen)
                 },
             )
@@ -155,46 +171,73 @@ fun HomeScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = Mh.farben.bg,
     ) { innenAbstand ->
-        Box(modifier = Modifier.padding(innenAbstand).fillMaxSize()) {
-            when {
-                state.laedt && state.eintraege.isEmpty() && state.fehler == null -> MhLaden()
-
-                state.fehler != null ->
-                    FehlerAnsicht(
-                        meldung = state.fehler.orEmpty(),
-                        onErneut = viewModel::aktualisieren,
-                    )
-
-                else -> PullToRefreshBox(
-                    isRefreshing = state.laedt,
-                    onRefresh = viewModel::aktualisieren,
-                    modifier = Modifier.fillMaxSize(),
+        Column(modifier = Modifier.padding(innenAbstand).fillMaxSize()) {
+            MhSegmente(
+                optionen = listOf("Eintragen", "Verlauf"),
+                gewaehlt = ansicht,
+                onWahl = {
+                    if (it != ansicht) fokus.clearFocus()
+                    ansicht = it
+                },
+                modifier = Modifier.padding(horizontal = Mh.rand).padding(bottom = Mh.abstand2),
+            )
+            if (ansicht == 1) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = Mh.rand)
+                        .padding(top = Mh.abstand2, bottom = Mh.abstand8),
                 ) {
-                    Inhalt(
-                        state = state,
-                        formular = Formular(seite, mengeText, flaschenArt, dauerText),
-                        onSeite = { neu ->
-                            if (neu != seite) {
-                                mengeText = ""
-                                dauerText = ""
-                            }
-                            seite = neu
-                        },
-                        onMenge = { mengeText = it },
-                        onFlaschenArt = { flaschenArt = it },
-                        onDauer = { dauerText = it },
-                        onJetzt = { viewModel.setzeSchnellZeit(null) },
-                        onZeitWaehlen = { dialog = DialogZustand.ZeitWahl },
-                        onAnlegen = ::anlegen,
-                        onBearbeiten = { eintrag ->
-                            dialog = when {
-                                eintrag.seite.isFlasche -> DialogZustand.FlascheBearbeiten(eintrag)
-                                eintrag.seite.istBreiWasser -> DialogZustand.MengeBearbeiten(eintrag)
-                                else -> DialogZustand.DauerBearbeiten(eintrag)
-                            }
-                        },
-                        onLoeschen = { dialog = DialogZustand.Loeschen(it) },
+                    MhVerlaufAnsicht(
+                        zustand = state.verlauf ?: VerlaufZustand.Laedt,
+                        zeitraeume = VERLAUF_ZEITRAEUME,
+                        zeitraum = state.verlaufZeitraum,
+                        onZeitraum = viewModel::setzeVerlaufZeitraum,
+                        onErneut = viewModel::ladeVerlauf,
                     )
+                }
+            } else Box(Modifier.fillMaxSize()) {
+                when {
+                    state.laedt && state.eintraege.isEmpty() && state.fehler == null -> MhLaden()
+
+                    state.fehler != null ->
+                        FehlerAnsicht(
+                            meldung = state.fehler.orEmpty(),
+                            onErneut = viewModel::aktualisieren,
+                        )
+
+                    else -> PullToRefreshBox(
+                        isRefreshing = state.laedt,
+                        onRefresh = viewModel::aktualisieren,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Inhalt(
+                            state = state,
+                            formular = Formular(seite, mengeText, flaschenArt, dauerText),
+                            onSeite = { neu ->
+                                if (neu != seite) {
+                                    mengeText = ""
+                                    dauerText = ""
+                                }
+                                seite = neu
+                            },
+                            onMenge = { mengeText = it },
+                            onFlaschenArt = { flaschenArt = it },
+                            onDauer = { dauerText = it },
+                            onJetzt = { viewModel.setzeSchnellZeit(null) },
+                            onZeitWaehlen = { dialog = DialogZustand.ZeitWahl },
+                            onAnlegen = ::anlegen,
+                            onBearbeiten = { eintrag ->
+                                dialog = when {
+                                    eintrag.seite.isFlasche -> DialogZustand.FlascheBearbeiten(eintrag)
+                                    eintrag.seite.istBreiWasser -> DialogZustand.MengeBearbeiten(eintrag)
+                                    else -> DialogZustand.DauerBearbeiten(eintrag)
+                                }
+                            },
+                            onLoeschen = { dialog = DialogZustand.Loeschen(it) },
+                        )
+                    }
                 }
             }
         }
