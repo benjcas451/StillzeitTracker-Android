@@ -91,6 +91,15 @@ class OfflineService(
         sperre.withLock { warteschlange.anwenden(stand) }
     }
 
+    /**
+     * Die Einstellung der Familie liegt auf dem Server: lesen und schreiben
+     * gehen direkt dorthin und warten nie in der Schlange. Ohne Verbindung
+     * schlägt beides fehl, statt später etwas Überholtes zu senden.
+     */
+    override suspend fun getBreiWasserAktiv(): Boolean? = innen.getBreiWasserAktiv()
+
+    override suspend fun setBreiWasserAktiv(aktiv: Boolean): Boolean = innen.setBreiWasserAktiv(aktiv)
+
     /** Lesend und fertig gerechnet: geht unverändert an den Server. */
     override suspend fun getVerlauf(zeitraum: String): String? = innen.getVerlauf(zeitraum)
 

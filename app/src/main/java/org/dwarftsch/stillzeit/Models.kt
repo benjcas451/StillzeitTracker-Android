@@ -94,8 +94,14 @@ data class TodayStats(
     val totalGBrei: Int = 0,
     /** Wasser-Gesamtmenge heute in Millilitern (getrennt von [totalMl]). */
     val totalMlWasser: Int = 0,
-    /** Server-Option „Brei & Wasser“ dieser Familie. */
+    /** Ob Brei & Wasser gezeigt werden (Stand der Familie bzw. Schalter am Gerät). */
     val breiWasserAktiv: Boolean = false,
+    /**
+     * Einstellung „Brei & Wasser“ der Familie, wie der Server sie gemeldet
+     * hat; null, wenn die Quelle keine solche Einstellung kennt (lokale
+     * Datenbank, älterer Server).
+     */
+    val breiWasserVomServer: Boolean? = null,
 )
 
 /**

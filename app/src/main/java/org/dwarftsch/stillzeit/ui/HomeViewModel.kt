@@ -19,6 +19,7 @@ import org.dwarftsch.stillzeit.TodayStats
 import org.dwarftsch.stillzeit.data.ApiException
 import org.dwarftsch.stillzeit.data.AppSettings
 import org.dwarftsch.stillzeit.data.CertSource
+import org.dwarftsch.stillzeit.data.DataSourceMode
 import org.dwarftsch.stillzeit.data.EntryService
 import org.dwarftsch.stillzeit.data.Netzfehler
 import org.dwarftsch.stillzeit.data.OfflineService
@@ -40,8 +41,9 @@ data class HomeUiState(
     /** Für die Schnell-Eingabe gewählte Uhrzeit; null = "Jetzt". */
     val schnellZeit: LocalTime? = null,
     /**
-     * Server-Option „Brei & Wasser“ des aktiven Zugangs. Vor dem ersten
-     * Netzwerk-Roundtrip aus dem Cache/Demo-Toggle geseedet.
+     * Ob Brei & Wasser gezeigt werden: die Einstellung der Familie vom Server
+     * bzw. der Schalter am Gerät. Vor der ersten Antwort aus dem zuletzt
+     * gemerkten Stand vorbelegt.
      */
     val breiWasserAktiv: Boolean = false,
     /** Grund der abgebrochenen Verbindung; null heisst „online“. */
@@ -165,11 +167,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.fold(
                 onSuccess = { (stats, eintraege) ->
-                    // Server-Stand nur noch merken (Hinweis in den
-                    // Einstellungen) – über die Sichtbarkeit entscheidet
-                    // allein das lokale Opt-in.
-                    settings.merkeBreiWasserAktiv(stats.breiWasserAktiv)
-                    val sichtbar = settings.breiWasserAktiviert
+                    // Die Einstellung der Familie kommt vom Server und gilt
+                    // überall gleich; meldet er sie nicht, entscheidet der
+                    // Schalter am Gerät.
+                    uebernimmServerBreiWasser(stats.breiWasserVomServer)
+                    val sichtbar = settings.breiWasserAktivFuerAktuellenZugang()
                     state.value = state.value.copy(
                         laedt = false,
                         stats = stats.copy(breiWasserAktiv = sichtbar),
@@ -187,6 +189,33 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     state.value = state.value.copy(laedt = false, fehler = fehler.meldung())
                 },
             )
+        }
+    }
+
+    /**
+     * Merkt den Stand der Familien-Einstellung. Hat er sich geändert, verfällt
+     * der gespeicherte Verlauf: er zeigte sonst ohne Verbindung noch Brei und
+     * Wasser (oder ließe sie vermissen).
+     */
+    private fun uebernimmServerBreiWasser(neu: Boolean?) {
+        if (neu != settings.serverBreiWasser()) verlaufSpeicher.leeren()
+        settings.merkeServerBreiWasser(neu)
+    }
+
+    /**
+     * Fragt die Einstellung der Familie neu ab, wenn die App wieder nach vorn
+     * kommt: der Haken kann inzwischen auf der Webseite oder einem anderen
+     * Gerät umgestellt worden sein. Nur bei einer Änderung wird neu geladen;
+     * ohne Verbindung oder ohne Server bleibt alles, wie es ist.
+     */
+    fun einstellungenAbgleichen() {
+        val aktiverService = service ?: return
+        if (settings.mode == DataSourceMode.DEMO) return
+        viewModelScope.launch {
+            val neu = runCatching { aktiverService.getBreiWasserAktiv() }.getOrNull() ?: return@launch
+            if (neu == settings.serverBreiWasser()) return@launch
+            uebernimmServerBreiWasser(neu)
+            aktualisieren()
         }
     }
 

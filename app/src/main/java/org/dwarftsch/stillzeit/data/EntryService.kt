@@ -13,6 +13,13 @@ class ApiException(message: String, val statusCode: Int? = null) : Exception(mes
 }
 
 /**
+ * Ob Brei & Wasser gezeigt werden: Kennt der Server die Einstellung der
+ * Familie, gilt sie – auf allen Geräten und der Webseite gleich. Sonst
+ * (lokale Datenbank, älterer Server) entscheidet der Schalter am Gerät.
+ */
+fun breiWasserSichtbar(server: Boolean?, lokal: Boolean): Boolean = server ?: lokal
+
+/**
  * Gemeinsame Schnittstelle für Eintrags-Quellen: die REST-API ([ApiService])
  * oder die lokale SQLite-Datenbank ([DemoService]).
  */
@@ -51,6 +58,21 @@ interface EntryService {
      * Datenbank). Die App rechnet hier nichts selbst.
      */
     suspend fun getVerlauf(zeitraum: String): String? = null
+
+    /**
+     * Einstellung „Brei & Wasser“ der Familie vom Server
+     * (`GET ?action=einstellungen`): derselbe Wert wie der Haken auf der
+     * Webseite. Null, wenn diese Quelle keine solche Einstellung kennt
+     * (lokale Datenbank, älterer Server) – dann gilt der Schalter am Gerät.
+     */
+    suspend fun getBreiWasserAktiv(): Boolean? = null
+
+    /**
+     * Setzt die Einstellung für die ganze Familie
+     * (`POST ?action=einstellungen`) und liefert den neuen Stand.
+     */
+    suspend fun setBreiWasserAktiv(aktiv: Boolean): Boolean =
+        throw ApiException("Diese Datenquelle kennt die Einstellung nicht.")
 
     /** Gibt Ressourcen frei (HTTP-Client bzw. Datenbank-Handle). */
     fun dispose()

@@ -114,39 +114,43 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit().putString(KEY_CERT_FOLDER_URI, value).apply()
 
     /**
-     * Lokales Opt-in für Brei & Wasser (Default aus). Erst wenn es der
-     * Nutzer hier aktiviert, zeigt die App die beiden Erfassungs-Buttons –
-     * in den Server-Modi zusätzlich nur, wenn auch die Server-Option der
-     * Familie aktiv ist.
+     * Schalter „Brei & Wasser“ am Gerät (Default aus). Er gilt nur dort, wo
+     * kein Server die Einstellung der Familie führt: im lokalen Modus und bei
+     * einem Server, der sie nicht kennt. Siehe [breiWasserAktivFuerAktuellenZugang].
      */
     var breiWasserAktiviert: Boolean
         get() = prefs.getBoolean(KEY_BREI_WASSER_AKTIVIERT, false)
         set(value) = prefs.edit().putBoolean(KEY_BREI_WASSER_AKTIVIERT, value).apply()
 
     /**
-     * Effektive Sichtbarkeit der Brei-/Wasser-Buttons: allein das lokale
-     * Opt-in entscheidet – in jedem Modus.
-     *
-     * Bis 2.2.0 war die Sichtbarkeit im Server-Modus zusätzlich an
-     * `brei_wasser_aktiv` aus `?action=heute` gekoppelt. Meldet ein Server
-     * das Flag nicht (oder nicht positiv), konnte der Schalter die Buttons
-     * nie einblenden – er war dort wirkungslos. Der Server-Stand ist deshalb
-     * nur noch ein Hinweis, siehe [serverOptionZuletztAktiv].
+     * Ob Brei & Wasser gezeigt werden. Im Server-Betrieb gilt die Einstellung
+     * der Familie vom Server – derselbe Haken wie auf der Webseite, auf allen
+     * Geräten gleich. Kennt der Server sie nicht (oder im lokalen Modus),
+     * entscheidet der Schalter am Gerät.
      */
-    fun breiWasserAktivFuerAktuellenZugang(): Boolean = breiWasserAktiviert
+    fun breiWasserAktivFuerAktuellenZugang(): Boolean =
+        breiWasserSichtbar(server = serverBreiWasser(), lokal = breiWasserAktiviert)
 
     /**
-     * Zuletzt vom Server gemeldeter Stand der Option für den aktuellen Zugang
-     * (Modus + Basis-URL), rein informativ für den Hinweis in den
-     * Einstellungen. Im Demo-Modus gibt es keine Server-Option.
+     * Zuletzt vom Server gemeldeter Stand der Familien-Einstellung für den
+     * aktuellen Zugang (Modus + Basis-URL). Null, solange der Server sie nie
+     * gemeldet hat, und immer im lokalen Modus.
      */
-    fun serverOptionZuletztAktiv(): Boolean =
-        mode == DataSourceMode.DEMO || prefs.getBoolean(breiWasserCacheKey(), false)
+    fun serverBreiWasser(): Boolean? {
+        if (mode == DataSourceMode.DEMO) return null
+        val key = breiWasserCacheKey()
+        return if (prefs.contains(key)) prefs.getBoolean(key, false) else null
+    }
 
-    /** Cache nach erfolgreichem `?action=heute` aktualisieren (nicht im Demo). */
-    fun merkeBreiWasserAktiv(aktiv: Boolean) {
+    /**
+     * Stand des Servers merken (nach `?action=heute` bzw.
+     * `?action=einstellungen`); null vergisst ihn wieder, wenn der Server die
+     * Einstellung nicht (mehr) meldet. Im lokalen Modus ohne Wirkung.
+     */
+    fun merkeServerBreiWasser(aktiv: Boolean?) {
         if (mode == DataSourceMode.DEMO) return
-        prefs.edit().putBoolean(breiWasserCacheKey(), aktiv).apply()
+        val key = breiWasserCacheKey()
+        prefs.edit().apply { if (aktiv == null) remove(key) else putBoolean(key, aktiv) }.apply()
     }
 
     private fun breiWasserCacheKey(): String {
@@ -156,7 +160,7 @@ class AppSettings(context: Context) {
             DataSourceMode.CLOUDFLARE -> cloudflareBaseUrl
             DataSourceMode.DEMO -> ""
         }
-        return "$KEY_BREI_WASSER_AKTIV:${mode.gespeichert}:$baseUrl"
+        return "$KEY_BREI_WASSER_SERVER:${mode.gespeichert}:$baseUrl"
     }
 
     private fun ladeUrl(key: String): String {
@@ -192,6 +196,8 @@ class AppSettings(context: Context) {
         const val KEY_CERT_FOLDER_URI = "cert_folder_uri"
         const val KEY_MIGRIERT = "migriert_von_flutter"
         const val KEY_BREI_WASSER_AKTIVIERT = "brei_wasser_aktiviert"
-        const val KEY_BREI_WASSER_AKTIV = "brei_wasser_aktiv"
+        // Bis 2.4.0 lag unter "brei_wasser_aktiv:…" ein Wert, der „aus“ und
+        // „nicht gemeldet“ nicht unterschied; deshalb ein neuer Name.
+        const val KEY_BREI_WASSER_SERVER = "brei_wasser_server"
     }
 }
