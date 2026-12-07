@@ -161,10 +161,28 @@ class ApiService(
             wasser = v("wasser"),
             totalGBrei = v("total_g_brei"),
             totalMlWasser = v("total_ml_wasser"),
-            // Tolerant lesen: je nach PHP-Serialisierung true/false oder 0/1.
-            breiWasserAktiv = data.optBoolean("brei_wasser_aktiv", false) ||
-                data.optInt("brei_wasser_aktiv", 0) != 0,
+            breiWasserAktiv = breiWasserAus(data) == true,
+            breiWasserVomServer = breiWasserAus(data),
         )
+    }
+
+    /**
+     * Stand der Einstellung „Brei & Wasser“ aus einer Antwort; null, wenn der
+     * Server das Feld nicht liefert. Tolerant gelesen: je nach
+     * PHP-Serialisierung true/false oder 0/1.
+     */
+    private fun breiWasserAus(json: JSONObject): Boolean? {
+        if (!json.has(FELD_BREI_WASSER) || json.isNull(FELD_BREI_WASSER)) return null
+        return json.optBoolean(FELD_BREI_WASSER, false) || json.optInt(FELD_BREI_WASSER, 0) != 0
+    }
+
+    override suspend fun getBreiWasserAktiv(): Boolean? =
+        (send("GET", actionUrl("einstellungen")) as? JSONObject)?.let(::breiWasserAus)
+
+    override suspend fun setBreiWasserAktiv(aktiv: Boolean): Boolean {
+        val antwort = send("POST", actionUrl("einstellungen"), JSONObject().put(FELD_BREI_WASSER, aktiv))
+        return (antwort as? JSONObject)?.let(::breiWasserAus)
+            ?: throw ApiException("Dieser Server kennt die Einstellung „Brei & Wasser“ nicht.")
     }
 
     override suspend fun getVerlauf(zeitraum: String): String {
@@ -222,6 +240,7 @@ class ApiService(
     }
 
     private companion object {
+        const val FELD_BREI_WASSER = "brei_wasser_aktiv"
         fun eintragAusJson(json: JSONObject): Entry? {
             val seite = Seite.fromApi(json.getString("seite")) ?: return null
             return Entry(

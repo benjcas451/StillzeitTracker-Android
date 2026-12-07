@@ -52,7 +52,10 @@ import org.dwarftsch.stillzeit.data.AppSettings
 import org.dwarftsch.stillzeit.data.CertSource
 import org.dwarftsch.stillzeit.data.DataSourceMode
 import org.dwarftsch.stillzeit.data.DemoService
+import org.dwarftsch.stillzeit.data.EntryService
 import org.dwarftsch.stillzeit.data.LocalBackupService
+import org.dwarftsch.stillzeit.data.breiWasserSichtbar
+import org.dwarftsch.stillzeit.data.createConfiguredEntryService
 import org.dwarftsch.stillzeit.data.meldung
 
 /** Beschreibung der REST-API (für den Dialog "Aufbau API"). */
@@ -73,6 +76,12 @@ Endpunkte:
 • GET <Basis-URL>?action=last
   Letzter Eintrag (oder leeres Objekt)
 
+• GET <Basis-URL>?action=einstellungen
+  Einstellung der Familie: {"brei_wasser_aktiv": true|false}
+
+• POST <Basis-URL>?action=einstellungen
+  Einstellung ändern, Body {"brei_wasser_aktiv": true} oder {"brei_wasser_aktiv": false} (ein echter Wahrheitswert). Antwort ist der neue Stand. Derselbe Wert wie der Haken auf der Webseite.
+
 • POST <Basis-URL>
   Neuen Eintrag anlegen, Body z. B.:
   {"seite": "Links", "dauer_minuten": 12}
@@ -89,7 +98,7 @@ Endpunkte:
 • DELETE <Basis-URL>?id=42
   Eintrag löschen
 
-Gültige Werte für "seite": Links, Rechts, Beidseitig, Flasche sowie – wenn die Server-Option "Brei & Wasser" der Familie aktiv ist (?action=heute liefert "brei_wasser_aktiv") – Brei und Wasser.
+Gültige Werte für "seite": Links, Rechts, Beidseitig, Flasche sowie – wenn die Einstellung "Brei & Wasser" der Familie aktiv ist (?action=einstellungen bzw. ?action=heute liefern "brei_wasser_aktiv") – Brei und Wasser. Ist sie aus, liefert der Server Brei und Wasser nirgends aus, auch nicht im Verlauf; gelöscht wird dabei nichts.
 
 Authentifizierung je nach Datenquelle:
 • Server (mTLS-API): Client-Zertifikat (client.crt + client.key), optional zusätzlich der Header "X-API-Key: <Key>"
@@ -401,21 +410,77 @@ fun SettingsScreen(
             }
 
             MhGruppenLabel("Brei & Wasser")
-            // Lokales Opt-in (Default aus): allein dieser Schalter blendet die
-            // beiden Erfassungs-Buttons ein – in jedem Modus. Der Stand der
-            // Server-Option ist nur noch ein Hinweis (siehe unten).
-            var breiWasserAktiviert by remember { mutableStateOf(settings.breiWasserAktiviert) }
+            // Im Server-Betrieb ist das die Einstellung der Familie: derselbe
+            // Haken wie auf der Webseite, gespeichert auf dem Server. Nur wo
+            // kein Server sie führt (lokaler Modus, älterer Server), gilt der
+            // Schalter allein auf diesem Gerät.
+            var lokalAktiviert by remember { mutableStateOf(settings.breiWasserAktiviert) }
+            var serverStand by remember(mode) { mutableStateOf(settings.serverBreiWasser()) }
+            var speichert by remember { mutableStateOf(false) }
+            val verlaufSpeicher = remember { VerlaufSpeicher(context) }
+            val serverBetrieb = mode != DataSourceMode.DEMO
+
+            suspend fun <T> mitDienst(aufruf: suspend (EntryService) -> T): T {
+                val dienst = createConfiguredEntryService(context, settings, certSource)
+                try {
+                    return aufruf(dienst)
+                } finally {
+                    dienst.dispose()
+                }
+            }
+
+            fun uebernimm(neu: Boolean?) {
+                // Der gespeicherte Verlauf gehört zum alten Stand.
+                if (neu != settings.serverBreiWasser()) verlaufSpeicher.leeren()
+                settings.merkeServerBreiWasser(neu)
+                serverStand = neu
+            }
+
+            // Beim Öffnen (und nach einem Wechsel der Datenquelle) frisch vom
+            // Server lesen: der Haken kann woanders umgestellt worden sein.
+            LaunchedEffect(mode) {
+                if (!serverBetrieb) return@LaunchedEffect
+                runCatching { mitDienst { it.getBreiWasserAktiv() } }.onSuccess { uebernimm(it) }
+            }
+
+            fun umschalten(neu: Boolean) {
+                if (!serverBetrieb) {
+                    lokalAktiviert = neu
+                    settings.breiWasserAktiviert = neu
+                    return
+                }
+                if (speichert) return
+                speichert = true
+                scope.launch {
+                    try {
+                        val ergebnis = mitDienst { dienst ->
+                            // Kennt der Server die Einstellung nicht, bleibt
+                            // der Schalter eine Sache dieses Geräts.
+                            if (dienst.getBreiWasserAktiv() == null) null else dienst.setBreiWasserAktiv(neu)
+                        }
+                        uebernimm(ergebnis)
+                        if (ergebnis == null) {
+                            lokalAktiviert = neu
+                            settings.breiWasserAktiviert = neu
+                        }
+                    } catch (fehler: Throwable) {
+                        zeige("Brei & Wasser nicht geändert: ${fehler.meldung()}")
+                    } finally {
+                        speichert = false
+                    }
+                }
+            }
+
+            val angezeigt = breiWasserSichtbar(server = serverStand.takeIf { serverBetrieb }, lokal = lokalAktiviert)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
                     .toggleable(
-                        value = breiWasserAktiviert,
+                        value = angezeigt,
+                        enabled = !speichert,
                         role = Role.Switch,
-                        onValueChange = {
-                            breiWasserAktiviert = it
-                            settings.breiWasserAktiviert = it
-                        },
+                        onValueChange = ::umschalten,
                     )
                     .padding(vertical = Mh.abstand2),
                 verticalAlignment = Alignment.CenterVertically,
@@ -427,15 +492,21 @@ fun SettingsScreen(
                         color = f.textStrong,
                     )
                     Text(
-                        "Zusätzliche Auswahl für Brei (g) und Wasser (ml).",
+                        if (serverBetrieb && serverStand != null) {
+                            "Zusätzliche Auswahl für Brei (g) und Wasser (ml). Gilt für die " +
+                                "ganze Familie – auch auf der Webseite und anderen Geräten."
+                        } else {
+                            "Zusätzliche Auswahl für Brei (g) und Wasser (ml)."
+                        },
                         style = MhTypo.small,
                         color = f.textSecondary,
                     )
                 }
                 Spacer(Modifier.width(Mh.abstand3))
                 Switch(
-                    checked = breiWasserAktiviert,
+                    checked = angezeigt,
                     onCheckedChange = null,
+                    enabled = !speichert,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = f.onPrimary,
                         checkedTrackColor = f.primary,
@@ -446,15 +517,13 @@ fun SettingsScreen(
                     ),
                 )
             }
-            // Der Server kann die Eintragsarten pro Familie abschalten und
-            // lehnt sie dann mit 400 ab. Das ist ein Hinweis, kein Riegel:
-            // meldet ein Server das Flag gar nicht erst, bliebe der Schalter
-            // sonst wirkungslos (Fehlerbild bis 2.2.0).
-            if (breiWasserAktiviert && !settings.serverOptionZuletztAktiv()) {
+            // Ein Server ohne diese Einstellung kann Brei und Wasser trotzdem
+            // mit 400 ablehnen. Das ist ein Hinweis, kein Riegel.
+            if (serverBetrieb && serverStand == null && lokalAktiviert) {
                 MhHinweis(
-                    "Dieser Server hat die Option für deine Familie zuletzt nicht " +
-                        "gemeldet. Legst du trotzdem Brei oder Wasser an, kann er " +
-                        "den Eintrag ablehnen.",
+                    "Dieser Server hat die Einstellung für deine Familie nicht gemeldet. " +
+                        "Der Schalter gilt deshalb nur auf diesem Gerät; legst du Brei " +
+                        "oder Wasser an, kann der Server den Eintrag ablehnen.",
                     art = MhHinweisArt.Warnung,
                     modifier = Modifier.padding(top = Mh.abstand2),
                 )

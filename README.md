@@ -281,8 +281,8 @@ Antwort:  {"ok": true, "data": { ... }}  bzw.  {"ok": false, "error": "..."}
 Aktionen: `getConnection` (überträgt die Server-Konfiguration des Telefons
 an die Uhr, bei mTLS inkl. PEM als Base64, im Cloudflare-Modus inkl.
 `cf_access_client_id`/`cf_access_client_secret`, jeweils – falls hinterlegt –
-mit dem zusätzlichen `api_key`, dazu `brei_wasser_aktiv` als Opt-in-Stand des
-Telefons; ein `mode`, den die Uhr nicht kennt, gilt ihr als „nichts zu
+mit dem zusätzlichen `api_key`, dazu `brei_wasser_aktiv` – der Stand von
+„Brei & Wasser“, wie er auf dem Telefon gilt; ein `mode`, den die Uhr nicht kennt, gilt ihr als „nichts zu
 übernehmen“ und sie bleibt im Relay), `getDashboard` (letzte 12 Einträge, neueste zuerst, plus
 `brei_wasser_aktiv`), `createEntry`, `updateEntry`. Das Telefon meldet die
 Capability `stillzeit_phone_app` (res/values/wear.xml). **Dieses Protokoll ist
@@ -299,6 +299,8 @@ Basis-URL konfiguriert der Nutzer in den Einstellungen. Alle Antworten JSON.
 | `GET <base>?action=heute` | Tagesstatistik (gesamt, links, rechts, beidseitig, flasche, total_ml, total_minuten + brei, wasser, total_g_brei, total_ml_wasser, brei_wasser_aktiv) |
 | `GET <base>?action=verlauf&zeitraum=7t\|30t\|6m\|1j` | Fertig gerechnete Antwort für die Ansicht „Verlauf“ (Verlauf-Vertrag Version 1): Achse, Kennzahlen, Diagramme |
 | `GET <base>?action=last` | letzter Eintrag |
+| `GET <base>?action=einstellungen` | Einstellung der Familie: `{"brei_wasser_aktiv": true\|false}` |
+| `POST <base>?action=einstellungen` | Einstellung ändern, Body `{"brei_wasser_aktiv": true}` bzw. `false` (echter Wahrheitswert); Antwort ist der neue Stand |
 | `POST <base>` | Eintrag anlegen |
 | `PATCH <base>?id=42` | Menge (Flasche/Brei/Wasser; Flaschenart nur Flasche) bzw. Dauer ändern |
 | `DELETE <base>?id=42` | Eintrag löschen |
@@ -317,16 +319,33 @@ spiegelt exakt dieses Modell.
 
 ## Sichtbarkeit von „Brei & Wasser“
 
-Über die beiden Erfassungs-Buttons entscheidet **allein** das lokale Opt-in
-unter Einstellungen → „Brei & Wasser“ (Default aus) — in jedem Modus, auf
-Telefon und Uhr. Die Uhr bekommt den Stand per `getDashboard` (Relay) bzw.
-beim Verbindungsimport (Direktmodus).
+Seit 2.5.0 gilt **ein Haken für die ganze Familie**, gespeichert auf dem
+Server: derselbe wie auf der Webseite (Stillzeit → Einstellungen). Wer ihn in
+der App unter Einstellungen → „Brei & Wasser“ umstellt, ändert ihn für alle
+Geräte und die Webseite; umgekehrt übernimmt die App eine Änderung von dort.
 
-`brei_wasser_aktiv` aus `?action=heute` ist seit 2.2.1 nur noch ein
-**Hinweis**: Ist es aus, warnen die Einstellungen, dass der Server Einträge
-ablehnen könnte — verstecken die Buttons aber nicht mehr. Bis 2.2.0 waren
-beide Bedingungen UND-verknüpft; Server, die das Flag gar nicht liefern,
-machten den Schalter damit wirkungslos.
+- **Lesen:** bei jedem Laden aus `?action=heute` (`brei_wasser_aktiv`), beim
+  Öffnen der Einstellungen und beim Zurückkehren in den Vordergrund aus
+  `?action=einstellungen`. Der letzte Stand je Zugang (Modus + Basis-URL)
+  bleibt gemerkt, damit die Buttons auch ohne Verbindung stimmen.
+- **Schreiben:** `POST ?action=einstellungen`. Das geht nur mit Verbindung
+  und wartet nie in der Offline-Schlange; scheitert es, bleibt der Schalter,
+  wie er war, und die App meldet den Grund.
+- **Ist der Haken aus,** liefert der Server Brei und Wasser nirgends aus
+  (Liste, Tageszahlen, Verlauf); die App filtert nichts selbst. Gelöscht wird
+  nichts – nach dem Einschalten sind die Einträge wieder da. Der
+  zwischengespeicherte Verlauf wird bei einer Änderung verworfen.
+- **Kein Server, der die Einstellung führt** (lokaler Modus, älterer Server
+  ohne `brei_wasser_aktiv`): Dann gilt der Schalter nur auf diesem Gerät, wie
+  bis 2.4.0. Im Server-Betrieb warnen die Einstellungen dabei, dass der
+  Server Brei- und Wasser-Einträge ablehnen kann.
+- **Uhr:** bekommt den Stand des Telefons per `getDashboard` (Relay) bzw.
+  beim Verbindungsimport (Direktmodus). Im Direktmodus fragt die Uhr den
+  Server nicht selbst nach der Einstellung; nach einer Änderung auf der Uhr
+  unter „Server-Verbindung“ einmal „Erneut importieren“.
+
+Die Entscheidung steckt in `breiWasserSichtbar(server, lokal)`
+(`data/EntryService.kt`).
 
 ## Design-System „Minze & Honig“ (2.0)
 

@@ -372,6 +372,8 @@ class OfflineSpeicher(context: Context, zugang: String) {
             totalGBrei = json.optInt("total_g_brei"),
             totalMlWasser = json.optInt("total_ml_wasser"),
             breiWasserAktiv = json.optBoolean("brei_wasser_aktiv"),
+            breiWasserVomServer =
+                if (json.has("brei_wasser_server")) json.optBoolean("brei_wasser_server") else null,
         )
     }
 
@@ -390,7 +392,9 @@ class OfflineSpeicher(context: Context, zugang: String) {
                 .put("wasser", stats.wasser)
                 .put("total_g_brei", stats.totalGBrei)
                 .put("total_ml_wasser", stats.totalMlWasser)
-                .put("brei_wasser_aktiv", stats.breiWasserAktiv),
+                .put("brei_wasser_aktiv", stats.breiWasserAktiv)
+                // Fehlt bei einem Server, der die Einstellung nicht kennt.
+                .apply { stats.breiWasserVomServer?.let { put("brei_wasser_server", it) } },
         )
     }
 

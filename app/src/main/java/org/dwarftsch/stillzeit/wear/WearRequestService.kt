@@ -173,10 +173,11 @@ class WearRequestService : WearableListenerService() {
                     .put("api_key", settings.mtlsApiKey)
             }
         }
-        // Das lokale Opt-in wandert mit: im Direktmodus fragt die Uhr das
-        // Telefon nicht mehr, und die Server-Option allein darf die beiden
-        // Buttons nicht mehr unterdrücken.
-        return daten.put("brei_wasser_aktiv", settings.breiWasserAktiviert)
+        // Der Stand von „Brei & Wasser“ wandert mit: im Direktmodus fragt die
+        // Uhr das Telefon nicht mehr. Es ist derselbe Stand wie auf dem
+        // Telefon – die Einstellung der Familie vom Server, sonst der
+        // Schalter am Gerät.
+        return daten.put("brei_wasser_aktiv", settings.breiWasserAktivFuerAktuellenZugang())
     }
 
     private fun pruefeBaseUrl(baseUrl: String) {
@@ -201,11 +202,10 @@ class WearRequestService : WearableListenerService() {
         val eintraege = service.getEntries().sortedByDescending { it.createTime }.take(12)
         return JSONObject()
             .put("entries", JSONArray().apply { eintraege.forEach { put(alsJson(it)) } })
-            // Wie auf dem Telefon: allein das lokale Opt-in entscheidet. Der
-            // frühere zusätzliche `?action=heute`-Roundtrip entfällt damit –
-            // er kostete pro Uhr-Aktion eine Anfrage und konnte die Buttons
-            // trotz aktivem Schalter unterdrücken.
-            .put("brei_wasser_aktiv", settings.breiWasserAktiviert)
+            // Wie auf dem Telefon: die Einstellung der Familie, wie das
+            // Telefon sie zuletzt vom Server gemerkt hat, sonst der Schalter
+            // am Gerät. Bewusst ohne eigene Anfrage je Uhr-Aktion.
+            .put("brei_wasser_aktiv", settings.breiWasserAktivFuerAktuellenZugang())
     }
 
     private fun alsJson(entry: Entry): JSONObject = JSONObject().apply {
