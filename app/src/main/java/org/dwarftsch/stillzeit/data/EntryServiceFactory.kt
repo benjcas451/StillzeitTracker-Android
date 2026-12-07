@@ -32,7 +32,7 @@ fun createConfiguredEntryService(
  * Kennung des aktuellen Zugangs (Modus + Basis-URL); null im Demo-Modus, der
  * ohnehin lokal arbeitet und keine Warteschlange braucht.
  */
-private fun aktuellerZugang(settings: AppSettings): String? = when (settings.mode) {
+internal fun aktuellerZugang(settings: AppSettings): String? = when (settings.mode) {
     DataSourceMode.API -> "api|${settings.apiBaseUrl}"
     DataSourceMode.API_KEY -> "apiKey|${settings.apiKeyBaseUrl}"
     DataSourceMode.CLOUDFLARE -> "cloudflare|${settings.cloudflareBaseUrl}"
