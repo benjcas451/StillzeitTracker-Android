@@ -251,7 +251,7 @@ dann selbst aufbewahrt und erneut schickt.
 Unter „Eintragen | Verlauf“ zeigt die App Diagramme über 7 Tage, 30 Tage,
 6 Monate und 1 Jahr: Mahlzeiten pro Tag, Stillzeit pro Tag, Flasche pro Tag
 und die Anteile. **Der Server rechnet alles aus, die App zeichnet nur**
-(Format: `docs/verlauf-vertrag.md` im Repo DesignGuide, Version 1). Kommt auf
+(Format: [`docs/verlauf-vertrag.md`](docs/verlauf-vertrag.md), Version 1). Kommt auf
 dem Server ein Diagramm dazu, erscheint es ohne neues Release.
 
 - `ui/MhVerlauf.kt`: Modell, Einlesen, Skala und Zahlformat, Zwischenspeicher,
@@ -295,10 +295,11 @@ Basis-URL konfiguriert der Nutzer in den Einstellungen. Alle Antworten JSON.
 
 | Endpunkt | Zweck |
 |---|---|
-| `GET <base>` | alle Einträge: `{"entries": [...]}` |
+| `GET <base>` | Einträge von heute und gestern (Kalendertage in Europe/Berlin), neueste zuerst: `{"entries": [...]}` |
 | `GET <base>?action=heute` | Tagesstatistik (gesamt, links, rechts, beidseitig, flasche, total_ml, total_minuten + brei, wasser, total_g_brei, total_ml_wasser, brei_wasser_aktiv) |
-| `GET <base>?action=verlauf&zeitraum=7t\|30t\|6m\|1j` | Fertig gerechnete Antwort für die Ansicht „Verlauf“ (Verlauf-Vertrag Version 1): Achse, Kennzahlen, Diagramme |
-| `GET <base>?action=last` | letzter Eintrag |
+| `GET <base>?action=verlauf&zeitraum=7t\|30t\|6m\|1j` | Fertig gerechnete Antwort für die Ansicht „Verlauf“ (Verlauf-Vertrag Version 1): Achse, Kennzahlen, Diagramme; 400 bei unbekanntem Zeitraum |
+| `GET <base>?action=last` | letzter Eintrag, zusätzlich mit `zeit_kurz`; ohne Einträge `{}` (von der App nicht genutzt) |
+| `DELETE <base>?action=last` | letzten Eintrag löschen (von der App nicht genutzt) |
 | `GET <base>?action=einstellungen` | Einstellung der Familie: `{"brei_wasser_aktiv": true\|false}` |
 | `POST <base>?action=einstellungen` | Einstellung ändern, Body `{"brei_wasser_aktiv": true}` bzw. `false` (echter Wahrheitswert); Antwort ist der neue Stand |
 | `POST <base>` | Eintrag anlegen |
@@ -316,6 +317,32 @@ Still-Einträge). Fehler: `{"error": "..."}` mit passendem HTTP-Status.
 Die Query-Form (`?id=42`) ist Absicht — sie funktioniert auf allen Hosts
 inklusive der Legacy-Route ohne `/api/`. Die lokale Tabelle `entries`
 spiegelt exakt dieses Modell.
+
+Die App nutzt alle Aufrufe der Tabelle außer den beiden mit `?action=last`; die sind für andere Programme da
+(z. B. Home Assistant). `POST` liefert `201` und den neuen Eintrag, `PATCH` und `DELETE` liefern
+`{"success": true, …}`. `POST` mit dem Header `X-HTTP-Method-Override: PATCH` bzw. `DELETE` wirkt wie die
+jeweilige Methode.
+
+### Eigenen Server einrichten
+
+Die Server-Seite gehört nicht zu diesem Repo. Wer einen eigenen Server betreiben will, braucht HTTPS, PHP und
+MariaDB/MySQL, diese Tabelle und unter der Basis-URL (ein Ordner, z. B.
+`https://example.org/stillzeit-tracker/api/`) eine `index.php`, die die Aufrufe oben beantwortet und den Header
+`X-API-Key` prüft (sonst `401`). Der Webspace muss `PATCH` und `DELETE` durchlassen. Die Einstellung
+„Brei & Wasser“ ist ein einzelner Ja/Nein-Wert je Familie und muss nicht in der Datenbank liegen. Dieselbe
+Anleitung steht in der App unter Einstellungen → „Aufbau API“ und „Aufbau Datenbank“.
+
+```sql
+CREATE TABLE still_data (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  create_time DATETIME NOT NULL,       -- UTC
+  seite VARCHAR(16) NOT NULL,          -- Links, Rechts, Beidseitig, Flasche, Brei, Wasser
+  menge INT NULL,                      -- Flasche/Wasser in ml, Brei in g
+  flaschen_art VARCHAR(16) NULL,       -- Pre, Mutter (nur Flasche)
+  dauer_minuten INT NULL,              -- nur Links, Rechts, Beidseitig
+  KEY idx_create_time (create_time)
+) CHARACTER SET utf8mb4;
+```
 
 ## Sichtbarkeit von „Brei & Wasser“
 
